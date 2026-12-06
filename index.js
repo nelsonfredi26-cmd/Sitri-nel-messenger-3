@@ -1,180 +1,32 @@
-// ===== Bot WhatsApp Sitri-Nel - Connexion via Baileys + MongoDB (auth maison) =====
-
-const {
-  default: makeWASocket,
-  DisconnectReason,
-  Browsers,
-  initAuthCreds,
-  BufferJSON,
-  proto,
-} = require("@whiskeysockets/baileys");
-const { MongoClient } = require("mongodb");
-const express = require("express");
-
-// --- Petit serveur web pour empêcher Render d'endormir le bot ---
-const app = express();
-app.get("/", (req, res) => {
-  res.send("Le bot Sitri-Nel est en ligne ✅");
-});
-const PORT = process.env.PORT || 3000;
-app.listen(PORT, () => {
-  console.log(`Serveur keep-alive lancé sur le port ${PORT}`);
-});
-
-const PHONE_NUMBER = process.env.WA_PHONE_NUMBER;
-const MONGODB_URI = process.env.MONGODB_URI;
-
-// --- Stockage de la session WhatsApp dans MongoDB (remplace les fichiers locaux) ---
-async function useMongoAuthState(collection) {
-  const writeData = async (data, id) => {
-    const doc = JSON.parse(JSON.stringify(data, BufferJSON.replacer));
-    await collection.updateOne(
-      { _id: id },
-      { $set: { data: doc } },
-      { upsert: true }
-    );
-  };
-
-  const readData = async (id) => {
-    try {
-      const doc = await collection.findOne({ _id: id });
-      if (!doc) return null;
-      return JSON.parse(JSON.stringify(doc.data), BufferJSON.reviver);
-    } catch {
-      return null;
-    }
-  };
-
-  const removeData = async (id) => {
-    await collection.deleteOne({ _id: id });
-  };
-
-  const creds = (await readData("creds")) || initAuthCreds();
-
-  return {
-    state: {
-      creds,
-      keys: {
-        get: async (type, ids) => {
-          const data = {};
-          await Promise.all(
-            ids.map(async (id) => {
-              let value = await readData(`${type}-${id}`);
-              if (type === "app-state-sync-key" && value) {
-                value = proto.Message.AppStateSyncKeyData.fromObject(value);
-              }
-              data[id] = value;
-            })
-          );
-          return data;
-        },
-        set: async (data) => {
-          const tasks = [];
-          for (const category in data) {
-            for (const id in data[category]) {
-              const value = data[category][id];
-              const key = `${category}-${id}`;
-              tasks.push(value ? writeData(value, key) : removeData(key));
-            }
-          }
-          await Promise.all(tasks);
-        },
-      },
-    },
-    saveCreds: () => writeData(creds, "creds"),
-  };
-}
-
-let authCollection;
-
-async function startBot() {
-  if (!authCollection) {
-    const client = new MongoClient(MONGODB_URI);
-    await client.connect();
-    const db = client.db("sitri-nel");
-    authCollection = db.collection("authState");
-    console.log("✅ Connecté à MongoDB");
+{
+  "name": "sitri-nel-ultimate",
+  "version": "2.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Sitri-Nel Ultimate Edition - AI WhatsApp Assistant",
+  "main": "index.js",
+  "scripts": {
+    "start": "node index.js",
+    "check": "node --check index.js"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "dependencies": {
+    "@whiskeysockets/baileys": "6.7.18",
+    "@libsql/client": "^0.15.15",
+    "axios": "^1.7.9",
+    "pino": "^9.3.2",
+    "qrcode-terminal": "^0.12.0",
+    "groq-sdk": "^0.7.0",
+    "@google/genai": "^1.0.0",
+    "yt-search": "^2.12.1",
+    "@distube/ytdl-core": "^4.16.4",
+    "fluent-ffmpeg": "^2.1.3",
+    "ffmpeg-static": "^5.2.0",
+    "msedge-tts": ">=1.3.0",
+    "sharp": "^0.33.5",
+    "dotenv": "^16.4.7",
+    "zod": "^3.24.1"
   }
-
-  const { state, saveCreds } = await useMongoAuthState(authCollection);
-
-  const sock = makeWASocket({
-    auth: state,
-    printQRInTerminal: false,
-    browser: Browsers.ubuntu("Chrome"),
-  });
-
-  if (!sock.authState.creds.registered) {
-    console.log("Numéro utilisé pour le code d'appairage :", PHONE_NUMBER);
-    await new Promise((resolve) => setTimeout(resolve, 3000));
-    const code = await sock.requestPairingCode(PHONE_NUMBER);
-    console.log("=======================================");
-    console.log("CODE D'APPAIRAGE :", code);
-    console.log("=======================================");
-  }
-
-  sock.ev.on("creds.update", saveCreds);
-
-  sock.ev.on("connection.update", (update) => {
-    const { connection, lastDisconnect } = update;
-
-    if (connection === "close") {
-      const shouldReconnect =
-        lastDisconnect?.error?.output?.statusCode !== DisconnectReason.loggedOut;
-      console.log("Connexion fermée. Reconnexion :", shouldReconnect);
-      if (shouldReconnect) {
-        startBot();
       }
-    } else if (connection === "open") {
-      console.log("✅ Bot connecté à WhatsApp avec succès !");
-    }
-  });
-
-  // --- Écoute des messages entrants ---
-  sock.ev.on("messages.upsert", async ({ messages }) => {
-    const msg = messages[0];
-    if (!msg.message || msg.key.fromMe) return;
-
-    const text =
-      msg.message.conversation ||
-      msg.message.extendedTextMessage?.text ||
-      "";
-    const command = text.trim().toLowerCase();
-
-    if (command === "xtest") {
-      await sock.sendMessage(msg.key.remoteJid, {
-        text: "🧬 Sitri-Nel 🫟\nLe bot est bien connecté ✅",
-      });
-    }
-
-    if (command === "xmenu") {
-      await sock.sendMessage(msg.key.remoteJid, {
-        text:
-          "🧬 Sitri-Nel 🫟\n" +
-          "━━━━━━━━━━━━━━\n" +
-          "🧠 Intelligence & Chat\n" +
-          "💰 Économie\n" +
-          "🎮 Jeux\n" +
-          "🛡️ Administration\n" +
-          "🖼️ Médias\n" +
-          "━━━━━━━━━━━━━━\n" +
-          "𖤍𝐾𝚊𝚢≈𝚍𝚎𝚗𖤍",
-      });
-    }
-
-    if (command === "xinfo") {
-      await sock.sendMessage(msg.key.remoteJid, {
-        text:
-          "🧬 Sitri-Nel 🫟\n\n" +
-          "Je suis Sitri-Nel, une IA conçue pour ce groupe : je discute, je réponds à vos questions, " +
-          "j'anime des quiz et duels, je gère une économie de XCoins, je modère, je génère des images " +
-          "et transforme vos photos en stickers.\n\n" +
-          "⏳ still learning, always improving.\n\n" +
-          "Created by 𖤍𝐾𝚊𝚢≈𝚍𝚎𝚗𖤍",
-      });
-    }
-  });
-}
-
-startBot();
-                
